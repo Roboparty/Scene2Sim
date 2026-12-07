@@ -33,6 +33,9 @@ from typing import Any
 
 import numpy as np
 
+GAUSSIAN_FRAME_VERSION = "scene2sim/gaussian-frame/2"
+PLY_ENCODING_COMMENT = "comment scene2sim encoding log_scale logit_opacity"
+
 SH_C0 = 0.28209479177387814
 
 MATERIAL_PRIORS: dict[str, dict[str, float]] = {
@@ -103,7 +106,7 @@ def _normalize_quats(q: np.ndarray) -> np.ndarray:
     return out
 
 
-def _extract_cloud_from_table(cols: dict[str, np.ndarray], source_format: str) -> GaussianCloud:
+def _extract_cloud_from_table(cols: dict[str, np.ndarray], source_format: str, *, encoded: bool = False) -> GaussianCloud:
     if not {"x", "y", "z"}.issubset(cols):
         raise ValueError("3DGS input must contain x, y, z coordinates")
     xyz = np.column_stack([cols["x"], cols["y"], cols["z"]]).astype(np.float64)
@@ -120,7 +123,7 @@ def _extract_cloud_from_table(cols: dict[str, np.ndarray], source_format: str) -
     if "opacity" in cols:
         raw_op = cols["opacity"].astype(np.float64)
         # Standard 3DGS stores opacity logits (can be negative or > 1); probabilities live in [0, 1].
-        if raw_op.size > 0 and (raw_op.min() < 0.0 or raw_op.max() > 1.0):
+        if encoded or (raw_op.size > 0 and (raw_op.min() < 0.0 or raw_op.max() > 1.0)):
             opacity = _sigmoid(raw_op)
         else:
             opacity = np.clip(raw_op, 0.0, 1.0)
@@ -130,7 +133,9 @@ def _extract_cloud_from_table(cols: dict[str, np.ndarray], source_format: str) -
     if {"scale_0", "scale_1", "scale_2"}.issubset(cols):
         raw_s = np.column_stack([cols["scale_0"], cols["scale_1"], cols["scale_2"]]).astype(np.float64)
         # Standard 3DGS PLY stores log-scales (often negative).
-        if raw_s.size > 0 and raw_s.min() <= 0.0:
+        if encoded:
+            scales = np.exp(raw_s)
+        elif raw_s.size > 0 and raw_s.min() <= 0.0:
             scales = np.exp(np.clip(raw_s, -12.0, 4.0))
         else:
             scales = np.clip(raw_s, 1e-5, 10.0)
@@ -252,6 +257,7 @@ def load_3dgs(path: str | Path) -> GaussianCloud:
 
     if ext == ".ply":
         with p.open("rb") as fh:
+            encoded = False
             fmt = None
             elements: list[tuple[str, int, list[tuple[str, str]]]] = []
             while True:
@@ -259,7 +265,9 @@ def load_3dgs(path: str | Path) -> GaussianCloud:
                 if not line_bytes:
                     raise ValueError(f"Malformed PLY header (missing end_header): {p}")
                 line = line_bytes.decode("ascii", errors="strict").strip()
-                if line.startswith("format "):
+                if line == PLY_ENCODING_COMMENT:
+                    encoded = True
+                elif line.startswith("format "):
                     fmt = line.split()[1]
                 elif line.startswith("element "):
                     parts = line.split()
@@ -313,7 +321,7 @@ def load_3dgs(path: str | Path) -> GaussianCloud:
                 cols = {name: mat[:, idx] for idx, (name, _) in enumerate(props)}
             else:
                 raise ValueError(f"Unsupported PLY format: {fmt!r}")
-        return _extract_cloud_from_table(cols, f"ply_{fmt}")
+        return _extract_cloud_from_table(cols, f"ply_{fmt}", encoded=encoded)
 
     if ext == ".splat":
         raw = p.read_bytes()
@@ -388,14 +396,16 @@ def load_3dgs(path: str | Path) -> GaussianCloud:
     raise ValueError(f"Unsupported 3DGS extension: {ext!r}")
 
 
-def save_3dgs_ply(path: str | Path, cloud: GaussianCloud) -> Path:
+def save_3dgs_ply(path: str | Path, cloud: GaussianCloud, *, frame_version: str | None = None) -> Path:
     """Write a standard binary little-endian 3DGS `.ply` file."""
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
     n = cloud.count
     f_dc = (np.clip(cloud.rgb, 0.0, 1.0) - 0.5) / SH_C0
     op_logit = _logit(cloud.opacity)
-    log_scale = np.log(np.clip(cloud.scales, 1e-6, 10.0))
+    if not np.all(np.isfinite(cloud.scales) & (cloud.scales > 0)):
+        raise ValueError("Gaussian radii must be positive and finite")
+    log_scale = np.log(cloud.scales)
     rots = _normalize_quats(cloud.rotations)
 
     fields = [
@@ -412,8 +422,11 @@ def save_3dgs_ply(path: str | Path, cloud: GaussianCloud) -> Path:
     header_lines = [
         "ply",
         "format binary_little_endian 1.0",
-        f"element vertex {n}",
+        PLY_ENCODING_COMMENT,
     ]
+    if frame_version is not None:
+        header_lines.append(f"comment gaussian_frame {frame_version}")
+    header_lines.append(f"element vertex {n}")
     for name, code in fields:
         ptype = "int" if code.endswith("i4") else "float"
         header_lines.append(f"property {ptype} {name}")
@@ -598,19 +611,28 @@ def _auto_select_up_hint(
     return best_axis, best_vec
 
 
-def _rotation_align_to_z(normal: np.ndarray) -> np.ndarray:
-    """Compute 3x3 rotation matrix aligning unit vector `normal` to +Z."""
-    n = normal / (np.linalg.norm(normal) + 1e-12)
-    z = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-    c = float(np.dot(n, z))
-    if c > 1.0 - 1e-9:
-        return np.eye(3, dtype=np.float64)
-    if c < -1.0 + 1e-9:
-        return np.diag([1.0, -1.0, -1.0])
-    v = np.cross(n, z)
-    s = float(np.linalg.norm(v))
-    vx = np.array([[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]], dtype=np.float64)
-    return np.eye(3) + vx + (vx @ vx) * ((1.0 - c) / (s * s))
+def _rotation_align_to_z(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return the active source-to-package matrix and its unit wxyz quaternion."""
+    n = normal / np.linalg.norm(normal)
+    if n[2] > 1.0 - 1e-9:
+        return np.eye(3), np.array([1., 0., 0., 0.])
+    if n[2] < -1.0 + 1e-9:
+        return np.diag([1., -1., -1.]), np.array([0., 1., 0., 0.])
+
+    # Shortest arc from n to +Z: q is proportional to (1 + dot, cross).
+    q = np.array([1.0 + n[2], n[1], -n[0], 0.0])
+    q /= np.linalg.norm(q)
+    w, x, y, z = q
+    cross = np.array([[0., -z, y], [z, 0., -x], [-y, x, 0.]])
+    return np.eye(3) + 2.0 * (w * cross + cross @ cross), q
+
+
+def _rotate_gaussians(rotations: np.ndarray, frame_quat: np.ndarray) -> np.ndarray:
+    """Hamilton product q_frame * q_local, vectorized over wxyz rows."""
+    w, x, y, z = frame_quat
+    left_product = np.array([[w, -x, -y, -z], [x, w, -z, y],
+                             [y, z, w, -x], [z, -y, x, w]])
+    return rotations @ left_product.T
 
 
 def _largest_2d_component_mask(xy: np.ndarray, cell_size: float = 0.06) -> np.ndarray:
@@ -660,6 +682,8 @@ def align_cloud_to_support_plane(
     input_up_axis: str = "auto",
 ) -> tuple[GaussianCloud, dict[str, Any]]:
     """Scale and optionally align the dominant support plane to z = 0 (+Z up)."""
+    if not np.isfinite(scale_factor) or scale_factor <= 0:
+        raise ValueError("Metric scale factor must be positive and finite")
     xyz = cloud.xyz * float(scale_factor)
     scales = cloud.scales * float(scale_factor)
 
@@ -683,12 +707,12 @@ def align_cloud_to_support_plane(
         xyz, up_hint=up_hint, distance_threshold=distance_threshold
     )
     if align_gravity:
-        rot = _rotation_align_to_z(normal)
+        rot, frame_quat = _rotation_align_to_z(normal)
         xyz_aligned = xyz @ rot.T
         plane_z = float(np.median(xyz_aligned[inliers, 2])) if np.any(inliers) else float(np.percentile(xyz_aligned[:, 2], 5))
         xyz_aligned[:, 2] -= plane_z
     else:
-        rot = np.eye(3, dtype=np.float64)
+        rot, frame_quat = np.eye(3), np.array([1., 0., 0., 0.])
         xyz_aligned = xyz
         plane_z = -d
 
@@ -697,7 +721,7 @@ def align_cloud_to_support_plane(
         rgb=cloud.rgb.copy(),
         opacity=cloud.opacity.copy(),
         scales=scales,
-        rotations=cloud.rotations.copy(),
+        rotations=_rotate_gaussians(cloud.rotations, frame_quat),
         labels=None if cloud.labels is None else cloud.labels.copy(),
         extra=dict(cloud.extra),
     )
@@ -713,7 +737,9 @@ def align_cloud_to_support_plane(
         "input_up_axis_requested": input_up_axis,
         "input_up_axis_detected": detected_axis,
         "normal_original": [round(float(x), 6) for x in normal],
-        "rotation_to_zup": [[round(float(v), 6) for v in row] for row in rot],
+        "rotation_to_zup": rot.tolist(),
+        "translation_m": [0.0, 0.0, -plane_z if align_gravity else 0.0],
+        "align_gravity": align_gravity,
         "plane_z_after_align": 0.0 if align_gravity else round(float(plane_z), 6),
         "scale_factor": float(scale_factor),
         "inlier_count": int(inlier_pts.shape[0]),
@@ -1833,10 +1859,20 @@ def convert_3dgs_to_pbr_scene(
     # Build clean background (excised 3DGS + baked PBR support + coarse shell)
     bg_dir = out / "background"
     bg_dir.mkdir(parents=True, exist_ok=True)
+    gaussian_metadata = {}
     bg_ply_rel = None
     if background_mode in ("hybrid_gs", "both"):
-        bg_ply = save_3dgs_ply(bg_dir / "background.ply", bg_cloud)
+        bg_ply = save_3dgs_ply(bg_dir / "background.ply", bg_cloud, frame_version=GAUSSIAN_FRAME_VERSION)
         bg_ply_rel = bg_ply.relative_to(out).as_posix()
+        gaussian_metadata["gaussian_frame"] = {
+            "version": GAUSSIAN_FRAME_VERSION,
+            "basis": "support_aligned" if align_gravity else "input_axes",
+            "up_axis": "+Z" if align_gravity else support_info["input_up_axis_detected"],
+            "length_unit": "m",
+            "handedness": "right",
+            "rotation": "active_local_to_package_wxyz",
+            "scale_encoding": "ln_principal_radius_m",
+        }
 
     # Estimate support surface PBR from plane inliers
     inlier_mask = np.abs(bg_cloud.xyz[:, 2] - support_z) <= max(plane_threshold_m, 0.02) if bg_cloud.count > 0 else np.zeros(0, dtype=bool)
@@ -1888,6 +1924,7 @@ def convert_3dgs_to_pbr_scene(
             "mode": background_mode,
             "gaussian_count": bg_cloud.count,
             "gaussian_ply": bg_ply_rel,
+            **gaussian_metadata,
             "support_height_m": round(support_z, 5),
             "support_bounds_min": [round(float(x), 5) for x in smin],
             "support_bounds_max": [round(float(x), 5) for x in smax],
@@ -1963,6 +2000,7 @@ def convert_3dgs_to_pbr_scene(
         "background": {
             "mode": background_mode,
             "gaussian_ply": bg_ply_rel,
+            **gaussian_metadata,
             "support_glb": sup_glb.relative_to(out).as_posix(),
             "shell_glb": shell_glb_rel,
         },

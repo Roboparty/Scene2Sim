@@ -46,3 +46,27 @@ scene2sim from-3dgs \
 1. Run `scene2sim sim-verify <out>` to verify zero inter-object penetrations, valid support contact, PBR ranges, and manifest SHA-256 integrity.
 2. Inspect `scene.json` — all auto-inferred `mass_kg` and PBR roughness/metallic estimates are marked `assumed`; refine with `scene2sim refine` if real measurements or visual diffs are available.
 3. Expand into training variants via `scene2sim cousins --base <out> --out <out>_cousins --count 10`.
+
+## Gaussian frame compatibility
+
+Read `background.gaussian_frame.version` in the final `manifest.json` or
+`scene.json`. A packaged background PLY also carries a matching
+`comment gaussian_frame scene2sim/gaussian-frame/2` header.
+
+In version 2, centers and ellipsoid axes share the same right-handed basis.
+Positions and principal radii use meters. PLY `scale_0..2` are natural-log
+radii, and `rot_0..3` are active local-to-package unit quaternions in wxyz
+order. For column vectors the source-to-package mapping is
+`p_out = R (s p_in) + t`, `Q_out = R Q_in`, and
+`Σ_out = s² R Σ_in Rᵀ`. Read `R`, `s`, and `t` from
+`scene.json → source.support_alignment` fields `rotation_to_zup`,
+`scale_factor`, and `translation_m`. Gravity alignment puts the support at
+Z=0 with up +Z. With `--no-align-gravity`, R is identity, t is zero, and
+the PLY retains input axes (`basis=input_axes` and its input up hint).
+Package consumers can use the serialized orientations directly.
+
+Unmarked Scene2Sim packages from 6e77999 or earlier used source-basis
+orientations even when the exporter aligned the centers. An identity R
+requires no orientation correction. For a nonidentity R, regenerate from the
+frozen source into a fresh directory. For packages of unknown provenance,
+check paired source and output covariances before applying a correction.
