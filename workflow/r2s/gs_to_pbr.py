@@ -203,7 +203,7 @@ def _decode_compressed_ply(
         ch["min_scale_y"] + sy * (ch["max_scale_y"] - ch["min_scale_y"]),
         ch["min_scale_z"] + sz * (ch["max_scale_z"] - ch["min_scale_z"]),
     ]).astype(np.float64)
-    scales = np.exp(np.clip(log_s, -12.0, 4.0))
+    scales = np.exp(log_s)
 
     # Packed RGBA color: 8-bit R, G, B, A
     pc = vert_arr["packed_color"].astype(np.uint32)
@@ -248,8 +248,10 @@ def _decode_compressed_ply(
     )
 
 
-def load_3dgs(path: str | Path) -> GaussianCloud:
+def load_3dgs(path: str | Path, *, ply_encoding: str = "auto") -> GaussianCloud:
     """Load 3DGS from binary/ASCII `.ply`, PlayCanvas compressed `.ply`, `.splat`, `.npz`, or `.json`."""
+    if ply_encoding not in {"auto", "standard", "legacy"}:
+        raise ValueError("ply_encoding must be auto, standard or legacy")
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"3DGS input not found: {p}")
@@ -321,6 +323,10 @@ def load_3dgs(path: str | Path) -> GaussianCloud:
                 cols = {name: mat[:, idx] for idx, (name, _) in enumerate(props)}
             else:
                 raise ValueError(f"Unsupported PLY format: {fmt!r}")
+        # Unmarked Graphdeco files include SH0 and always store logs/logits.
+        # Some older RGB/property-table variants use linear radii/probabilities.
+        standard_layout = {"f_dc_0", "f_dc_1", "f_dc_2", "rot_0", "rot_1", "rot_2", "rot_3"}.issubset(cols)
+        encoded = encoded or ply_encoding == "standard" or (ply_encoding == "auto" and standard_layout)
         return _extract_cloud_from_table(cols, f"ply_{fmt}", encoded=encoded)
 
     if ext == ".splat":
@@ -336,7 +342,7 @@ def load_3dgs(path: str | Path) -> GaussianCloud:
         ])
         arr = np.frombuffer(raw, dtype=dt, count=n)
         xyz = arr["pos"].astype(np.float64)
-        scales = np.clip(arr["scale"].astype(np.float64), 1e-5, 10.0)
+        scales = arr["scale"].astype(np.float64)
         rgb = arr["rgba"][:, :3].astype(np.float64) / 255.0
         opacity = arr["rgba"][:, 3].astype(np.float64) / 255.0
         rot = (arr["rot"].astype(np.float64) - 128.0) / 128.0
@@ -362,7 +368,7 @@ def load_3dgs(path: str | Path) -> GaussianCloud:
             else np.ones(n, dtype=np.float64)
         )
         scales = (
-            np.clip(np.asarray(data["scales"], dtype=np.float64), 1e-5, 10.0)
+            np.asarray(data["scales"], dtype=np.float64)
             if "scales" in data
             else np.full((n, 3), 0.01, dtype=np.float64)
         )
@@ -383,7 +389,7 @@ def load_3dgs(path: str | Path) -> GaussianCloud:
         n = xyz.shape[0]
         rgb = np.clip(np.asarray(doc.get("rgb", np.full((n, 3), 0.6)), dtype=np.float64), 0.0, 1.0)
         opacity = np.clip(np.asarray(doc.get("opacity", np.ones(n)), dtype=np.float64), 0.0, 1.0)
-        scales = np.clip(np.asarray(doc.get("scales", np.full((n, 3), 0.01)), dtype=np.float64), 1e-5, 10.0)
+        scales = np.asarray(doc.get("scales", np.full((n, 3), 0.01)), dtype=np.float64)
         rot = _normalize_quats(
             np.asarray(doc.get("rotations", np.column_stack([np.ones(n), np.zeros((n, 3))])), dtype=np.float64)
         )
@@ -706,11 +712,14 @@ def align_cloud_to_support_plane(
     normal, d, inliers = fit_support_plane_ransac(
         xyz, up_hint=up_hint, distance_threshold=distance_threshold
     )
+    support_rot, support_quat = _rotation_align_to_z(normal)
+    support_xyz = xyz @ support_rot.T
+    support_height = float(np.median(support_xyz[inliers, 2])) if np.any(inliers) else float(np.percentile(support_xyz[:, 2], 5))
+    support_xyz[:, 2] -= support_height
     if align_gravity:
-        rot, frame_quat = _rotation_align_to_z(normal)
-        xyz_aligned = xyz @ rot.T
-        plane_z = float(np.median(xyz_aligned[inliers, 2])) if np.any(inliers) else float(np.percentile(xyz_aligned[:, 2], 5))
-        xyz_aligned[:, 2] -= plane_z
+        rot, frame_quat = support_rot, support_quat
+        xyz_aligned = support_xyz
+        plane_z = support_height
     else:
         rot, frame_quat = np.eye(3), np.array([1., 0., 0., 0.])
         xyz_aligned = xyz
@@ -725,14 +734,14 @@ def align_cloud_to_support_plane(
         labels=None if cloud.labels is None else cloud.labels.copy(),
         extra=dict(cloud.extra),
     )
-    inlier_mask = np.abs(xyz_aligned[:, 2]) <= distance_threshold
+    inlier_mask = np.abs(support_xyz[:, 2]) <= distance_threshold
     if np.any(inlier_mask):
         inlier_indices = np.flatnonzero(inlier_mask)
-        comp_mask = _largest_2d_component_mask(xyz_aligned[inlier_indices, :2], cell_size=0.06)
+        comp_mask = _largest_2d_component_mask(support_xyz[inlier_indices, :2], cell_size=0.06)
         primary_indices = inlier_indices[comp_mask] if np.any(comp_mask) else inlier_indices
-        inlier_pts = xyz_aligned[primary_indices]
     else:
-        inlier_pts = xyz_aligned
+        primary_indices = slice(None)
+    inlier_pts = xyz_aligned[primary_indices]
     support_info = {
         "input_up_axis_requested": input_up_axis,
         "input_up_axis_detected": detected_axis,
@@ -746,6 +755,16 @@ def align_cloud_to_support_plane(
         "support_bounds_min": [round(float(x), 5) for x in inlier_pts.min(axis=0)],
         "support_bounds_max": [round(float(x), 5) for x in inlier_pts.max(axis=0)],
     }
+    if not align_gravity:
+        # Segmentation needs height above the plane even when the exported PLY
+        # deliberately retains its input axes.
+        plane_points = support_xyz[primary_indices]
+        support_info["clustering_frame"] = {
+            "rotation": support_rot.tolist(),
+            "height": support_height,
+            "bounds_min": plane_points.min(axis=0).tolist(),
+            "bounds_max": plane_points.max(axis=0).tolist(),
+        }
     return aligned, support_info
 
 
@@ -864,19 +883,26 @@ def decompose_3dgs(
         smin = np.asarray(support_info["support_bounds_min"], dtype=np.float64)
         smax = np.asarray(support_info["support_bounds_max"], dtype=np.float64)
         plane_z = float(support_info["plane_z_after_align"])
+        xyz = cloud.xyz
+        if "clustering_frame" in support_info:
+            frame = support_info["clustering_frame"]
+            xyz = xyz @ np.asarray(frame["rotation"]).T
+            xyz[:, 2] -= frame["height"]
+            smin, smax = np.asarray(frame["bounds_min"]), np.asarray(frame["bounds_max"])
+            plane_z = 0.0
         # Candidate foreground points sit above the support plane within its XY footprint.
         xy_margin = 0.05
         cand_mask = (
-            (cloud.xyz[:, 2] > plane_z + plane_margin_m)
-            & (cloud.xyz[:, 2] < plane_z + max_object_height_m)
-            & (cloud.xyz[:, 0] >= smin[0] - xy_margin)
-            & (cloud.xyz[:, 0] <= smax[0] + xy_margin)
-            & (cloud.xyz[:, 1] >= smin[1] - xy_margin)
-            & (cloud.xyz[:, 1] <= smax[1] + xy_margin)
+            (xyz[:, 2] > plane_z + plane_margin_m)
+            & (xyz[:, 2] < plane_z + max_object_height_m)
+            & (xyz[:, 0] >= smin[0] - xy_margin)
+            & (xyz[:, 0] <= smax[0] + xy_margin)
+            & (xyz[:, 1] >= smin[1] - xy_margin)
+            & (xyz[:, 1] <= smax[1] + xy_margin)
         )
         cand_indices = np.flatnonzero(cand_mask)
         clusters = _voxel_connected_components(
-            cloud.xyz[cand_indices],
+            xyz[cand_indices],
             voxel_size=cluster_voxel_m,
             min_points=min_cluster_points,
         )
@@ -888,7 +914,7 @@ def decompose_3dgs(
             if obj_counter >= max_objects:
                 break
             abs_indices = cand_indices[rel_indices]
-            pts = cloud.xyz[abs_indices]
+            pts = xyz[abs_indices]
             bmin_c = pts.min(axis=0)
             bmax_c = pts.max(axis=0)
             extent_c = bmax_c - bmin_c
@@ -1629,6 +1655,7 @@ def convert_3dgs_to_pbr_scene(
     *,
     scene_id: str | None = None,
     background_mode: str = "hybrid_gs",
+    ply_encoding: str = "auto",
     objects_spec_path: str | Path | None = None,
     scale_factor: float = 1.0,
     scale_evidence: str = "uncalibrated_3dgs",
@@ -1661,7 +1688,7 @@ def convert_3dgs_to_pbr_scene(
 
     objects_spec = load_objects_spec(objects_spec_path) if objects_spec_path is not None else None
 
-    raw_cloud = load_3dgs(src)
+    raw_cloud = load_3dgs(src, ply_encoding=ply_encoding)
     cleaned_cloud, clean_stats = clean_gaussians(raw_cloud, min_opacity=min_opacity)
     aligned_cloud, support_info = align_cloud_to_support_plane(
         cleaned_cloud,

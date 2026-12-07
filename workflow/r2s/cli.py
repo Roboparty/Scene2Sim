@@ -60,6 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_gs = sub.add_parser("from-3dgs", help="Decompose 3DGS (.ply/.splat/.npz/.json) into editable PBR objects + background")
     p_gs.add_argument("--input", required=True, help="Input 3DGS file (.ply/.splat/.npz/.json)")
     p_gs.add_argument("--out", required=True, help="Fresh output directory for scene_package")
+    p_gs.add_argument("--ply-encoding", choices=("auto", "standard", "legacy"), default="auto",
+                      help="Unmarked PLY scale/opacity convention (standard 3DGS uses logs/logits)")
     p_gs.add_argument("--scene-id", help="Scene package ID")
     p_gs.add_argument("--background-mode", choices=("hybrid_gs", "pbr_mesh", "both"), default="hybrid_gs")
     p_gs.add_argument("--objects-spec", help="Optional JSON specifying 3D object boxes / categories / material hints")
@@ -257,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
             ns.out,
             scene_id=ns.scene_id,
             background_mode=ns.background_mode,
+            ply_encoding=ns.ply_encoding,
             objects_spec_path=ns.objects_spec,
             scale_factor=ns.scale,
             scale_evidence=ns.scale_evidence,

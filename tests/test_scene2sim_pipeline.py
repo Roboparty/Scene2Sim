@@ -280,17 +280,20 @@ def test_scene2sim_cli_end_to_end(tmp_path: Path):
 @pytest.mark.parametrize("aligned", [True, False])
 def test_from_3dgs_serialized_gaussian_frame(tmp_path: Path, aligned: bool):
     # A legacy, unmarked PLY with a +Y support plane and a noncommuting local rotation.
-    x, z = np.meshgrid(np.arange(5) / 10., np.arange(6) / 10.)
-    xyz = np.column_stack([x.ravel(), np.full(x.size, 0.25), z.ravel()])
+    x, z = np.meshgrid(np.arange(11) / 100., np.arange(13) / 100.)
+    xyz = np.column_stack([x.ravel(), np.full(x.size, 0.25 if aligned else 0.), z.ravel()])
     q_local = np.array([0.8, 0., 0., 0.6])
-    cloud = GaussianCloud(xyz, np.full_like(xyz, 0.6), np.full(len(xyz), 0.9),
-                          np.tile([0.01, 0.02, 0.03], (len(xyz), 1)),
+    cloud = GaussianCloud(xyz, np.full_like(xyz, 0.6), np.full(len(xyz), 0.51),
+                          np.tile([1.2, 2.3, 15.0], (len(xyz), 1)),
                           np.tile(q_local, (len(xyz), 1)))
     raw = save_3dgs_ply(tmp_path / "capture.ply", cloud)
     raw.write_bytes(raw.read_bytes().replace(b"comment scene2sim encoding log_scale logit_opacity\n", b"", 1))
+    # This unmarked layout would be ambiguous under the original range heuristic.
+    legacy = load_3dgs(raw, ply_encoding="legacy")
+    np.testing.assert_allclose(legacy.scales, np.log(cloud.scales), rtol=1e-6)
     out = tmp_path / "package"
     args = ["from-3dgs", "--input", str(raw), "--out", str(out), "--input-up-axis", "y_up",
-            "--scale", "2", "--min-cluster-points", "100"]
+            "--scale", "2"]
     assert cli_main(args if aligned else args + ["--no-align-gravity"]) == 0
 
     scene = json.loads((out / "scene.json").read_text())

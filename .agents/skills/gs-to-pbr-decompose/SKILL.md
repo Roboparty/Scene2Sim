@@ -70,3 +70,9 @@ orientations even when the exporter aligned the centers. An identity R
 requires no orientation correction. For a nonidentity R, regenerate from the
 frozen source into a fresh directory. For packages of unknown provenance,
 check paired source and output covariances before applying a correction.
+
+For unmarked standard PLYs with SH0 and quaternion fields, the reader
+decodes log-radii and opacity logits even when all values are positive.
+Use `--ply-encoding standard` for log/logit PLYs with a reduced property
+set. Use `--ply-encoding legacy` to reproduce older range-based decoding
+for an unmarked nonstandard file. Marked Scene2Sim PLYs declare their encoding.
