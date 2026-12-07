@@ -1,0 +1,382 @@
+{
+  "recorded_beijing": "2026-12-08T00:20:15+08:00",
+  "branch": "fix/support-plane-gaussian-frame",
+  "package_producer": "b4ab6a2323d95ae04ae695cdff939b876ec2541b",
+  "retained_axis_followup": "241a1ac76c4e3b6010cb2ce2e68346690568deef",
+  "baseline": "6e7799929a04457f94482cf73f643234954b1859",
+  "host": "4090-14",
+  "independent_rooms": 2,
+  "frame": {
+    "version": "scene2sim/gaussian-frame/2",
+    "basis": "support_aligned",
+    "up_axis": "+Z",
+    "length_unit": "m",
+    "handedness": "right",
+    "rotation": "active_local_to_package_wxyz",
+    "scale_encoding": "ln_principal_radius_m"
+  },
+  "criterion": "Frobenius norm of (serialized covariance - s² R Σ_source Rᵀ) / Frobenius norm of s² R Σ_source Rᵀ < 0.01",
+  "original_script_sha256": "2945753e8c270b198eb6b9e8b41729754780b3ae2287a8fa11505ad9a7ab0121",
+  "peer_baseline": "Any2Sim@7abdf27fe150a48867574e4c982499c9f5dcb4a2 docs/m4b/evidence/route-b/gaussian-covariance-registration.json",
+  "reproduce": [
+    "cd /data/wqz/Scene2Sim_m4b_gaussian_frame_release",
+    "For a fresh run, set fresh to a new empty directory, room to office or lab, and raw=/data/wqz/Any2Sim_m4b/scene/inputs/$room/capture.ply",
+    "scene2sim ingest --inputs \"$raw\" --out \"$fresh/input_manifest.json\" --scale-evidence scanark_metric --scale-meters 1 --up-axis Y",
+    "scene2sim validate-input \"$fresh/input_manifest.json\"",
+    "scene2sim from-3dgs --input \"$raw\" --out \"$fresh/reconstructed\" --input-up-axis y_up --scale-evidence scanark_metric",
+    "The original M4B protocol used the original script with only its reconstructed path changed. Run python covariance_final.py \"$room\" on the fixed release.",
+    "python check_rows.py \"$room/reconstructed\""
+  ],
+  "exact_pairing": "Match all serialized float32 centers as an order-preserving subsequence of transformed raw centers. Require equal earliest and latest ordered source indices for every pair. Evaluate covariance with SciPy after establishing identities, independently of scale/rotation values.",
+  "reviewer_rounds": [
+    {
+      "round": 1,
+      "valid": 1,
+      "p0": 0,
+      "p1": 3,
+      "closure": "Standard PLY encoding, principal radii and support-basis automatic segmentation addressed in b4ab6a2. Opus timed out and Neon returned no verdict.",
+      "verdict_sha256": "22a21cfc5811ccb3c1143e02845d9454509a62948497316a2e000425075df768",
+      "verdict_path": "/data/wqz/Scene2Sim_m4b_gaussian_frame_release/eng-review/round-1/eng_review_verdict.json"
+    },
+    {
+      "round": 2,
+      "valid": 3,
+      "p0": 0,
+      "blocking_p1": 2,
+      "verdict_on_b4ab6a2": "BLOCK",
+      "closure": "241a1ac registers retained-axis PLYs to the simulator geometry, support collider and foreground poses. Verified with a nonzero-height Y-up support plane and object. Two rounds total.",
+      "closure_fixture": {
+        "objects": 1,
+        "object_position_error_m": 3.1195456894062e-06,
+        "plane_error_m": 1.6653345369377348e-16,
+        "usd_registered": true
+      },
+      "verdict_sha256": "b51cc6b67e68a5441c0eef08bfb15d0f98c00f829323afc8d96eb840ccc701f5",
+      "verdict_path": "/data/wqz/Scene2Sim_m4b_gaussian_frame_release/eng-review/round-2/eng_review_verdict.json"
+    }
+  ],
+  "aligned_fixture_comparison": "Default aligned export matched all payload hashes and normalized scene/manifest content.",
+  "scope": "CPU export, manifest integrity, static simulation checks and Gaussian covariance. OVRTX first frame is tracked by Any2Sim M4B.",
+  "rooms": [
+    {
+      "room": "office",
+      "package": "/data/wqz/Scene2Sim_m4b_gaussian_frame_release/office/reconstructed",
+      "source": "/data/wqz/Any2Sim_m4b/scene/inputs/office/capture.ply",
+      "source_sha256": "b9881e39822edf5c9c551a15c17b4a91ff88a41027d9287f7e93c6ccfc07cde7",
+      "manifest_sha256": "571d30a1b49840b15bd2078c1af69f3f18371ac1deb35db1c463100bedccfb23",
+      "ply_sha256": "0fc1ed7b9eb103e2ec7134abef43b3825908a3c3be6612ee7547458ea4afe84d",
+      "legacy_package": "/data/wqz/Any2Sim_m4b/scene/evidence/office/reconstructed",
+      "legacy_manifest_sha256": "058d8728c87fb57fb587b8b78c40ae86b0cbd148f0f90671fb645fa9d8fa0282",
+      "legacy_ply_sha256": "b1b8827f002b686997167cd6a72ee4bca655084d1e9b39ea314c9f4e29b89b9a",
+      "source_rows": 7030088,
+      "background_rows": 6224842,
+      "sampled": 20001,
+      "legacy_original_method": {
+        "room": "office",
+        "source_rotation_to_zup": [
+          [
+            0.9999977409394699,
+            0.0014961139926904772,
+            0.001509887041289106
+          ],
+          [
+            0.0014961139926903935,
+            0.009164628644077522,
+            -0.9999568846829031
+          ],
+          [
+            -0.0015098870412891892,
+            0.9999568846829031,
+            0.009162369583547547
+          ]
+        ],
+        "sampled": 20001,
+        "paired": 17724,
+        "unchanged_within_1pct": 17723,
+        "frame_aligned_within_1pct": 0,
+        "as_is_median_rel_error": 0.0,
+        "expected_basis_median_rel_error": 1.0370617205628676
+      },
+      "final_original_method": {
+        "room": "office",
+        "source_rotation_to_zup": [
+          [
+            0.9999977417913462,
+            0.0014958318872944488,
+            0.0015096023228200646
+          ],
+          [
+            0.0014958318872944488,
+            0.009164617594875413,
+            -0.9999568852062095
+          ],
+          [
+            -0.0015096023228200646,
+            0.9999568852062095,
+            0.009162359386221564
+          ]
+        ],
+        "sampled": 20001,
+        "paired": 17724,
+        "unchanged_within_1pct": 0,
+        "frame_aligned_within_1pct": 17723,
+        "as_is_median_rel_error": 1.0370617546267642,
+        "expected_basis_median_rel_error": 1.3525745706575325e-08
+      },
+      "exact_ordered_sample": {
+        "paired": 17724,
+        "within_1pct": 17724,
+        "median": 1.3525745751336835e-08,
+        "max": 1.2288587163718015e-07
+      },
+      "exact_ordered_background": {
+        "paired": 6224842,
+        "within_1pct": 6224842,
+        "median": 1.3450062277925924e-08,
+        "max": 1.374893272253434e-07
+      },
+      "ambiguous_rows": 0,
+      "manifest_files_verified": 120,
+      "static_verified": true,
+      "coincident_rows": {
+        "sample_source_row": 1105481,
+        "original_xy_nearest_output_row": 292176,
+        "source": [
+          {
+            "index": 334422,
+            "log_radii": [
+              -6.875,
+              -5.25,
+              -10.0
+            ]
+          },
+          {
+            "index": 1105481,
+            "log_radii": [
+              -7.375,
+              -6.4375,
+              -10.0
+            ]
+          }
+        ],
+        "output": [
+          {
+            "index": 292176,
+            "log_radii": [
+              -6.875,
+              -5.25,
+              -10.0
+            ]
+          },
+          {
+            "index": 966035,
+            "log_radii": [
+              -7.375,
+              -6.4375,
+              -10.0
+            ]
+          }
+        ]
+      },
+      "figure": {
+        "room": "office",
+        "source_row": 0,
+        "output_row": 0,
+        "expected": [
+          [
+            1.9854121393735284e-05,
+            1.634065580458536e-05,
+            -1.6122783755138521e-06
+          ],
+          [
+            1.634065580458536e-05,
+            9.247204305673856e-05,
+            3.978574705992711e-06
+          ],
+          [
+            -1.6122783755138521e-06,
+            3.97857470599271e-06,
+            4.892447993151714e-07
+          ]
+        ],
+        "old": [
+          [
+            1.9907973968098956e-05,
+            -1.4262857236216925e-06,
+            -1.64569390106382e-05
+          ],
+          [
+            -1.4262857236216927e-06,
+            5.65559682418977e-07,
+            -4.847476542305201e-06
+          ],
+          [
+            -1.64569390106382e-05,
+            -4.847476542305202e-06,
+            9.234188035474486e-05
+          ]
+        ],
+        "actual": [
+          [
+            1.985412003323425e-05,
+            1.6340657109362636e-05,
+            -1.6122780327135344e-06
+          ],
+          [
+            1.6340657109362636e-05,
+            9.24720492058407e-05,
+            3.978574996279013e-06
+          ],
+          [
+            -1.612278032713534e-06,
+            3.9785749962790125e-06,
+            4.892447661878364e-07
+          ]
+        ]
+      }
+    },
+    {
+      "room": "lab",
+      "package": "/data/wqz/Scene2Sim_m4b_gaussian_frame_release/lab/reconstructed",
+      "source": "/data/wqz/Any2Sim_m4b/scene/inputs/lab/capture.ply",
+      "source_sha256": "110b29720711fc367a842e59475a39da9f8341d09a6cb251984cfda6fdf664e8",
+      "manifest_sha256": "d480dc5130b3eb6d7372506b5c7afcfa5d4cf9e95455f861596f00d45784e542",
+      "ply_sha256": "d9a5b5eb22e6746dd0c1924ca400ee0e06b05e6af68b14d849ab6cc72ee1e029",
+      "legacy_package": "/data/wqz/Any2Sim_m4b/scene/evidence/lab/reconstructed",
+      "legacy_manifest_sha256": "ad6b880b5cbcf5fce54c02632eecf78401e0f4093d85ee59256aa1f507dce8ab",
+      "legacy_ply_sha256": "8edd9e6609fedf67c917465592e2ff576ae03e44078f7ebcaa2753bbf0de036a",
+      "source_rows": 5917645,
+      "background_rows": 5158525,
+      "sampled": 20001,
+      "legacy_original_method": {
+        "room": "lab",
+        "source_rotation_to_zup": [
+          [
+            0.9999824351384137,
+            -0.004176095933855484,
+            -0.004205905063086032
+          ],
+          [
+            -0.004176095933855492,
+            0.007121282284525743,
+            -0.9999659232000736
+          ],
+          [
+            0.004205905063086024,
+            0.9999659232000736,
+            0.007103717422939304
+          ]
+        ],
+        "sampled": 20001,
+        "paired": 17504,
+        "unchanged_within_1pct": 17504,
+        "frame_aligned_within_1pct": 0,
+        "as_is_median_rel_error": 0.0,
+        "expected_basis_median_rel_error": 0.9792462135949673
+      },
+      "final_original_method": {
+        "room": "lab",
+        "source_rotation_to_zup": [
+          [
+            0.9999824348257571,
+            -0.004176133077717912,
+            -0.004205942518381951
+          ],
+          [
+            -0.004176133077717912,
+            0.0071212934471365785,
+            -0.9999659229654564
+          ],
+          [
+            0.004205942518381951,
+            0.9999659229654564,
+            0.0071037282728935724
+          ]
+        ],
+        "sampled": 20001,
+        "paired": 17504,
+        "unchanged_within_1pct": 0,
+        "frame_aligned_within_1pct": 17504,
+        "as_is_median_rel_error": 0.9792462370703878,
+        "expected_basis_median_rel_error": 1.263679784602515e-08
+      },
+      "exact_ordered_sample": {
+        "paired": 17504,
+        "within_1pct": 17504,
+        "median": 1.2636797825533922e-08,
+        "max": 1.1349544038673152e-07
+      },
+      "exact_ordered_background": {
+        "paired": 5158525,
+        "within_1pct": 5158525,
+        "median": 1.2628923208692016e-08,
+        "max": 1.298454826124372e-07
+      },
+      "ambiguous_rows": 0,
+      "manifest_files_verified": 120,
+      "static_verified": true,
+      "coincident_rows": [],
+      "figure": {
+        "room": "lab",
+        "source_row": 0,
+        "output_row": 0,
+        "expected": [
+          [
+            4.3264280510303385e-05,
+            -7.592932137831079e-05,
+            5.084458708361718e-06
+          ],
+          [
+            -7.592932137831079e-05,
+            0.0001372279341882057,
+            5.754984763386443e-07
+          ],
+          [
+            5.084458708361718e-06,
+            5.754984763386443e-07,
+            2.337086287152327e-05
+          ]
+        ],
+        "old": [
+          [
+            4.394249178396755e-05,
+            4.453229073062102e-06,
+            7.634946255751055e-05
+          ],
+          [
+            4.453229073062103e-06,
+            2.3347231492723792e-05,
+            -1.7222036577552337e-06
+          ],
+          [
+            7.634946255751055e-05,
+            -1.7222036577552339e-06,
+            0.00013657337456209358
+          ]
+        ],
+        "actual": [
+          [
+            4.326428658450804e-05,
+            -7.592933071950491e-05,
+            5.084458020988374e-06
+          ],
+          [
+            -7.592933071950491e-05,
+            0.00013722794786108985,
+            5.754995118815672e-07
+          ],
+          [
+            5.084458020988374e-06,
+            5.754995118815674e-07,
+            2.337086339318695e-05
+          ]
+        ]
+      }
+    }
+  ],
+  "repository_tests": {
+    "command": "pytest tests/",
+    "package_producer": "68 passed",
+    "retained_axis_followup": "68 passed in 867.86s (0:14:27)"
+  }
+}
