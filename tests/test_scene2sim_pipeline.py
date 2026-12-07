@@ -315,6 +315,18 @@ def test_from_3dgs_serialized_gaussian_frame(tmp_path: Path, aligned: bool):
     np.testing.assert_allclose(2 * xyz @ np.array(alignment["rotation_to_zup"]).T + alignment["translation_m"],
                                saved.xyz, atol=1e-7)
 
+    if not aligned:
+        import xml.etree.ElementTree as ET
+        from_scene = np.array(frame["ply_to_scene_rotation"])
+        stage_points = saved.xyz @ from_scene.T
+        geom = ET.parse(out / "scene.xml").find(".//geom[@name='support_surface']")
+        center = np.fromstring(geom.get("pos"), sep=" ")
+        half_size = np.fromstring(geom.get("size"), sep=" ")
+        np.testing.assert_allclose(stage_points[:, 2], center[2] + half_size[2], atol=1e-6)
+        assert np.ptp(stage_points[:, 0]) > 0.1 and np.ptp(stage_points[:, 1]) > 0.1
+        assert np.all(np.abs(stage_points[:, :2] - center[:2]) <= half_size[:2] + 1e-6)
+        assert "gaussianPlyToSceneRotation" in (out / "scene.usda").read_text()
+
 
 def test_mujoco_dynamic_gravity_settle_verification(tmp_path: Path):
     pytest.importorskip("mujoco")

@@ -1423,10 +1423,19 @@ def write_scene_usda(scene_doc: dict[str, Any], out_dir: Path) -> Path:
     cz = float(bg["support_height_m"]) - 0.5 * sz
     gs_rel = bg.get("gaussian_ply") or ""
 
+    field_registration = []
+    field_rot = bg.get("gaussian_frame", {}).get("ply_to_scene_rotation")
+    if field_rot is not None:
+        # USD/Gf uses row vectors. Store this as a field registration, since
+        # the child support geometry is already authored in scene coordinates.
+        rows = ", ".join("(" + ", ".join(map(str, row)) + ")" for row in np.array(field_rot).T)
+        field_registration.append(f"        custom matrix3d gaussianPlyToSceneRotation = ({rows})")
+
     lines.extend([
         '    def Xform "Background" (',
         f'        customData = {{ string mode = "{bg["mode"]}"; string gaussian_ply = "{gs_rel}" }}',
         "    ) {",
+        *field_registration,
         '        def Cube "support_surface" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {',
         "            double size = 1.0",
         f"            double3 xformOp:translate = ({cx:.5f}, {cy:.5f}, {cz:.5f})",
@@ -1713,6 +1722,18 @@ def convert_3dgs_to_pbr_scene(
     objects_doc: list[dict[str, Any]] = []
     manifest_objects: list[dict[str, Any]] = []
     support_z = float(support_info["plane_z_after_align"])
+    smin = np.asarray(support_info["support_bounds_min"], dtype=np.float64)
+    smax = np.asarray(support_info["support_bounds_max"], dtype=np.float64)
+    ply_to_scene = None
+    # The simulator stage is Z-up. A retained-axis PLY keeps its own basis.
+    # Rotate its metric coordinates about the origin, preserving support elevation.
+    if not align_gravity:
+        frame = support_info["clustering_frame"]
+        ply_to_scene = np.asarray(frame["rotation"])
+        support_z = frame["height"]
+        offset = np.array([0., 0., support_z])
+        smin = np.asarray(frame["bounds_min"]) + offset
+        smax = np.asarray(frame["bounds_max"]) + offset
 
     for item in fg_items:
         oid = item["id"]
@@ -1721,8 +1742,9 @@ def convert_3dgs_to_pbr_scene(
         obj_dir.mkdir(parents=True, exist_ok=True)
 
         pbr = estimate_pbr_material(ocloud, material_hint=item.get("material_hint"))
-        bmin = ocloud.xyz.min(axis=0)
-        bmax = ocloud.xyz.max(axis=0)
+        object_xyz = ocloud.xyz if ply_to_scene is None else ocloud.xyz @ ply_to_scene.T
+        bmin = object_xyz.min(axis=0)
+        bmax = object_xyz.max(axis=0)
         center = 0.5 * (bmin + bmax)
         dims = np.maximum(bmax - bmin, 0.01)
 
@@ -1735,7 +1757,7 @@ def convert_3dgs_to_pbr_scene(
             snapped_to_support = True
 
         # Center mesh in object local frame; complete unobserved flat base for resting objects
-        local_xyz = ocloud.xyz - center
+        local_xyz = object_xyz - center
         mesh_used = "voxel_fallback"
         baked_maps: dict[str, str] = {}
         collision_hulls_rel: list[str] = []
@@ -1901,13 +1923,21 @@ def convert_3dgs_to_pbr_scene(
             "scale_encoding": "ln_principal_radius_m",
         }
 
+        if ply_to_scene is not None:
+            gaussian_metadata["gaussian_frame"].update(
+                rotation="active_local_to_ply_wxyz",
+                ply_to_scene_rotation=ply_to_scene.tolist(),
+            )
+
+    # All following baked assets and lighting belong to the simulator stage.
+    if ply_to_scene is not None:
+        bg_cloud.xyz = bg_cloud.xyz @ ply_to_scene.T
+
     # Estimate support surface PBR from plane inliers
     inlier_mask = np.abs(bg_cloud.xyz[:, 2] - support_z) <= max(plane_threshold_m, 0.02) if bg_cloud.count > 0 else np.zeros(0, dtype=bool)
     support_cloud = bg_cloud.subset(inlier_mask) if np.any(inlier_mask) else bg_cloud
     support_pbr = estimate_pbr_material(support_cloud)
 
-    smin = np.asarray(support_info["support_bounds_min"], dtype=np.float64)
-    smax = np.asarray(support_info["support_bounds_max"], dtype=np.float64)
     if np.allclose(smax[:2] - smin[:2], 0.0):
         smin = np.array([-0.6, -0.6, support_z], dtype=np.float64)
         smax = np.array([0.6, 0.6, support_z], dtype=np.float64)

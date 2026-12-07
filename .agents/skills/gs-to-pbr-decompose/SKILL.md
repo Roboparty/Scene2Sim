@@ -63,7 +63,12 @@ order. For column vectors the source-to-package mapping is
 `scale_factor`, and `translation_m`. Gravity alignment puts the support at
 Z=0 with up +Z. With `--no-align-gravity`, R is identity, t is zero, and
 the PLY retains input axes (`basis=input_axes` and its input up hint).
-Package consumers can use the serialized orientations directly.
+For retained axes, apply `gaussian_frame.ply_to_scene_rotation` once
+to the PLY centers and orientations for a Z-up simulator. The matrix acts on
+column vectors with zero translation. The USD Background prim exposes its
+transpose for Gf row vectors as `gaussianPlyToSceneRotation`. Foreground
+poses, baked geometry and support colliders are already in scene coordinates.
+An aligned PLY needs no additional rotation.
 
 Unmarked Scene2Sim packages from 6e77999 or earlier used source-basis
 orientations even when the exporter aligned the centers. An identity R
